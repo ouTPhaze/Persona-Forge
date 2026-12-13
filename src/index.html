@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Persona Forge: persona generator for SillyTavern and Marinara Engine</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E%E2%9C%A6%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">Persona <b>Forge</b></div>
+  <div class="seg" id="feSwitch" role="tablist" aria-label="Front-end">
+    <button data-fe="st" role="tab">SillyTavern</button>
+    <button data-fe="marinara" role="tab">Marinara Engine</button>
+  </div>
+  <div class="spacer"></div>
+  <button class="btn ghost" id="btnWizard" title="Step-by-step guide that asks a few questions at a time">🧭 Wizard</button>
+  <button class="btn ghost" id="btnNew" title="Start a new blank persona">New</button>
+  <button class="btn ghost" id="btnLibrary" title="Saved personas in this browser">Library</button>
+  <button class="btn ghost" id="btnImport" title="Import PNG or JSON (or drop a file anywhere)">Import</button>
+  <div class="menuwrap">
+    <button class="btn ghost" id="btnExport">Export ▾</button>
+    <div class="menu" id="exportMenu" hidden></div>
+  </div>
+  <button class="btn ghost icon" id="btnSettings" title="API settings">⚙</button>
+  <button class="btn primary" id="btnGenerate" title="Generate all checked fields. Shift+click for a guided prompt.">✦ Generate</button>
+  <input type="file" id="fileLore" accept=".png,.json,.txt,.md,application/json,image/png,text/plain" multiple hidden>
+  <input type="file" id="fileImport" accept=".png,.json,application/json,image/png" hidden>
+</header>
+
+<div class="layout">
+  <nav class="sidenav" id="sidenav"></nav>
+  <main id="main">
+    <div class="toolbar">
+      <span class="muted" style="flex:1 1 320px">Check the fields you want generated. Unchecked fields that have text are used as fixed context. New here? <button class="linkBtn" id="linkWizard">Try the step-by-step wizard</button>.</span>
+      <div class="spacer"></div>
+      <button class="btn small" id="checkAll">Check all</button>
+      <button class="btn small" id="checkEmpty">Check empty only</button>
+      <button class="btn small" id="checkNone">Uncheck all</button>
+    </div>
+    <div id="importBanner" class="banner" hidden></div>
+    <div id="sections"></div>
+  </main>
+  <aside class="side" id="side">
+    <section class="card portrait">
+      <h3>Portrait</h3>
+      <div class="avatarBox" id="avatarBox" title="Click, drop or paste an image">
+        <img id="avatarImg" alt="" hidden>
+        <div class="avatarEmpty" id="avatarEmpty">Click, drop, or paste an image</div>
+      </div>
+      <input type="file" id="fileAvatar" accept="image/*" hidden>
+      <div class="row gap">
+        <button class="btn small" id="btnUploadAvatar">Upload</button>
+        <button class="btn small" id="btnGenAvatar" title="Generate with your image API">Generate</button>
+        <button class="btn small danger" id="btnClearAvatar">Remove</button>
+      </div>
+      <label class="lbl">Export crop
+        <select id="avatarCrop">
+          <option value="none">Original</option>
+          <option value="square">Square (1:1)</option>
+          <option value="portrait">Portrait (2:3)</option>
+        </select>
+      </label>
+      <label class="lbl">Image prompt
+        <textarea id="imgPrompt" rows="4" placeholder="Built from the appearance section if left empty"></textarea>
+      </label>
+      <div class="row gap">
+        <button class="btn small" id="btnBuildPrompt" title="Fill the prompt from appearance fields">From fields</button>
+        <button class="btn small" id="btnLLMPrompt" title="Have your text model write an image prompt">Write with AI</button>
+      </div>
+    </section>
+    <section class="card">
+      <div class="row"><h3>Output preview</h3><div class="spacer"></div><button class="btn small" id="btnCopy">Copy</button></div>
+      <div class="seg small" id="previewTabs"></div>
+      <pre id="preview" class="preview"></pre>
+    </section>
+  </aside>
+</div>
+
+<!-- Guided prompt dialog -->
+<dialog id="dlgGuided" class="dlg">
+  <form method="dialog">
+    <h2>Guided generation</h2>
+    <p class="muted" id="guidedScope"></p>
+    <label class="lbl">Describe the persona you want
+      <textarea id="guidedText" rows="6" placeholder="e.g. A sardonic 30-something ship mechanic on a frontier space station who secretly writes poetry. Knows {{char}} from a bar fight years ago."></textarea>
+    </label>
+    <div class="grid2">
+      <label class="lbl">Detail level
+        <select id="guidedDetail">
+          <option value="brief">Brief</option>
+          <option value="standard" selected>Standard</option>
+          <option value="rich">Rich and detailed</option>
+        </select>
+      </label>
+      <label class="lbl">Tone
+        <select id="guidedTone">
+          <option value="">Any</option>
+          <option>Grounded and realistic</option>
+          <option>Dark and gritty</option>
+          <option>Lighthearted</option>
+          <option>Romantic</option>
+          <option>Epic fantasy</option>
+          <option>Sci-fi</option>
+          <option>Slice of life</option>
+          <option>Horror</option>
+        </select>
+      </label>
+    </div>
+    <label class="lbl spicyOnly">Spice level (adult section)
+      <select id="guidedSpice">
+        <option value="suggestive">Suggestive</option>
+        <option value="frank" selected>Frank</option>
+        <option value="explicit">Explicit</option>
+      </select>
+    </label>
+    <label class="chk"><input type="checkbox" id="guidedLore"> Use lore context&nbsp;<span class="muted" id="guidedLoreInfo"></span></label>
+    <label class="chk"><input type="checkbox" id="guidedRemember"> Remember this guidance for normal Generate clicks</label>
+    <div class="row gap end">
+      <button class="btn" value="cancel">Cancel</button>
+      <button class="btn primary" value="go" id="guidedGo">✦ Generate</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Settings dialog -->
+<dialog id="dlgSettings" class="dlg wide">
+  <form method="dialog">
+    <h2>API settings</h2>
+    <div class="seg small" id="settingsTabs">
+      <button type="button" data-tab="text" class="on">Text model</button>
+      <button type="button" data-tab="image">Image model</button>
+      <button type="button" data-tab="about">Help</button>
+    </div>
+    <div class="tab" data-tab="text">
+      <p class="muted">Any OpenAI-compatible chat completions API: OpenAI, OpenRouter, DeepSeek, Anthropic (OpenAI SDK endpoint), KoboldCpp, text-generation-webui, LM Studio, Ollama, TabbyAPI, and so on.</p>
+      <label class="lbl">Preset
+        <select id="textPreset">
+          <option value="">Custom</option>
+          <option value="https://openrouter.ai/api/v1">OpenRouter</option>
+          <option value="https://api.openai.com/v1">OpenAI</option>
+          <option value="https://api.deepseek.com/v1">DeepSeek</option>
+          <option value="https://api.anthropic.com/v1">Anthropic (OpenAI-compatible)</option>
+          <option value="http://127.0.0.1:5001/v1">KoboldCpp (local)</option>
+          <option value="http://127.0.0.1:5000/v1">text-generation-webui (local)</option>
+          <option value="http://127.0.0.1:1234/v1">LM Studio (local)</option>
+          <option value="http://127.0.0.1:11434/v1">Ollama (local)</option>
+        </select>
+      </label>
+      <label class="lbl">Base URL <input id="textBase" placeholder="https://openrouter.ai/api/v1"></label>
+      <label class="lbl">API key <input id="textKey" type="password" autocomplete="off" placeholder="sk-..."></label>
+      <div class="row gap">
+        <label class="lbl grow">Model <input id="textModel" list="textModels" placeholder="model id"></label>
+        <button type="button" class="btn small" id="btnFetchModels">Fetch models</button>
+      </div>
+      <datalist id="textModels"></datalist>
+      <div class="grid3">
+        <label class="lbl">Temperature <input id="textTemp" type="number" step="0.05" min="0" max="2"></label>
+        <label class="lbl">Max tokens <input id="textMax" type="number" min="64" step="64"></label>
+        <label class="lbl">JSON mode
+          <select id="textJson"><option value="off">Off (most compatible)</option><option value="on">On (response_format)</option></select>
+        </label>
+      </div>
+      <label class="lbl">Extra system instructions (optional)
+        <textarea id="textSys" rows="2" placeholder="e.g. Write in British English. Avoid clichés."></textarea>
+      </label>
+      <div class="row gap"><button type="button" class="btn small" id="btnTestText">Test connection</button><span id="testTextOut" class="muted"></span></div>
+    </div>
+    <div class="tab" data-tab="image" hidden>
+      <label class="lbl">Provider
+        <select id="imgProvider">
+          <option value="openai">OpenAI-compatible /images/generations</option>
+          <option value="a1111">Stable Diffusion WebUI (A1111 / Forge) /sdapi/v1/txt2img</option>
+        </select>
+      </label>
+      <label class="lbl">Base URL <input id="imgBase" placeholder="https://api.openai.com/v1  or  http://127.0.0.1:7860"></label>
+      <label class="lbl openaiImg">API key <input id="imgKey" type="password" autocomplete="off" placeholder="leave empty to reuse the text key"></label>
+      <div class="grid3">
+        <label class="lbl openaiImg">Model <input id="imgModel" placeholder="gpt-image-1, dall-e-3, ..."></label>
+        <label class="lbl">Size <input id="imgSize" placeholder="1024x1024"></label>
+        <label class="lbl a1111Img">Steps <input id="imgSteps" type="number" min="1"></label>
+      </div>
+      <label class="lbl">Style prefix (added to every image prompt)
+        <input id="imgStyle" placeholder="e.g. portrait, upper body, detailed digital painting, soft lighting">
+      </label>
+      <label class="lbl a1111Img">Negative prompt <input id="imgNeg"></label>
+      <label class="lbl">Prompt style for "Write with AI"
+        <select id="imgPromptStyle"><option value="natural">Natural language</option><option value="tags">Comma-separated tags (SD / booru)</option></select>
+      </label>
+    </div>
+    <div class="tab" data-tab="about" hidden>
+      <div id="helpText" class="help"></div>
+    </div>
+    <label class="chk"><input type="checkbox" id="rememberKeys"> Save API keys in this browser so you don't have to enter them again (stored unencrypted on this device only; untick on a shared computer)</label>
+    <div class="row gap end"><button class="btn primary" value="ok">Done</button></div>
+  </form>
+</dialog>
+
+<!-- Library dialog -->
+<dialog id="dlgLibrary" class="dlg wide">
+  <form method="dialog">
+    <div class="row"><h2>Library</h2><div class="spacer"></div><button type="button" class="btn small primary" id="btnSaveLib">Save current persona</button></div>
+    <p class="muted">Stored in this browser only. Export to keep a file copy.</p>
+    <div id="libList" class="libList"></div>
+    <div class="row gap end"><button class="btn" value="close">Close</button></div>
+  </form>
+</dialog>
+
+<!-- Step-by-step wizard -->
+<div id="wizard" class="wizard" hidden></div>
+
+<!-- Busy overlay -->
+<div id="busy" class="busy" hidden><div class="busyBox"><div class="spinner"></div><div id="busyText">Generating…</div><button class="btn small" id="btnCancel">Cancel</button></div></div>
+<div id="toasts" class="toasts"></div>
+<div id="dropHint" class="dropHint" hidden>Drop a persona PNG or JSON to import, or an image to use as portrait</div>
+
+<script src="fields.js"></script>
+<script src="png.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
