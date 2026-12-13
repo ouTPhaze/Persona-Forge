@@ -22,6 +22,7 @@ const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = se
 const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /* ───────────── State ───────────── */
+const DEFAULT_MAIN_GUIDANCE = 'Write a believable, specific persona that is fun to roleplay as. Give them clear wants, a few contradictions and plenty of hooks for interesting scenes with {{char}}. Prefer concrete, sensory details over generic adjectives, show personality through habits and choices, and keep every field consistent with the others and with the setting. Avoid clichés, purple prose and making the persona perfect.';
 function blankState() {
   const checked = {};
   for (const id in FI) checked[id] = true;
@@ -31,7 +32,8 @@ function blankState() {
     avatar: null, avatarCrop: 'portrait', imgPrompt: '',
     st: { title: '', position: 0, depth: 2, role: 0, lorebook: '', format: 'markdown', useMacro: false, includeSpicy: true, override: '', avatarFile: '' },
     mar: { comment: '', creator: '', version: '1.0', creatorNotes: '', tags: '', phonetic: '', convoName: '', nameColor: '', dialogueColor: '', boxColor: '', format: 'markdown', spicyTarget: 'personality', statsEnabled: false, bars: [] },
-    guidance: { text: '', detail: 'standard', tone: '', spice: 'frank', remember: false },
+    guidance: { text: '', detail: 'standard', tone: '', spice: 'frank', remember: false, main: DEFAULT_MAIN_GUIDANCE },
+    fieldGuide: {},
     sourceText: '', collapsed: {}, updatedAt: Date.now(),
     lore: { use: true, budget: 24000, items: [] },
   };
@@ -46,6 +48,7 @@ function mergeState(loaded) {
   s.guidance = Object.assign(blankState().guidance, loaded.guidance || {});
   s.checked = Object.assign(blankState().checked, loaded.checked || {});
   s.values = Object.assign({}, loaded.values || {});
+  s.fieldGuide = Object.assign({}, loaded.fieldGuide || {});
   s.custom = Array.isArray(loaded.custom) ? loaded.custom : [];
   s.collapsed = loaded.collapsed || {};
   s.lore = Object.assign(blankState().lore, loaded.lore || {});
@@ -181,12 +184,19 @@ function sectionCard(id, title, desc, body, { gen, spicy, feOnly } = {}) {
   return el('section', { class: 'section' + (spicy ? ' spicy' : '') + (feOnly ? ' feOnly' : ''), id: 'sec-' + id }, head, body);
 }
 
+const openGuides = new Set();
 function renderField(f) {
   const wrap = el('div', { class: 'field' + (f.full || f.type === 'long' ? ' full' : '') + (isVisible(f) ? '' : ' hiddenFe') + (S.checked[f.id] ? '' : ' unchecked'), 'data-id': f.id });
   const cb = el('input', { type: 'checkbox', checked: !!S.checked[f.id], title: 'Generate this field', onchange: e => { setChecked(f.id, e.target.checked); wrap.classList.toggle('unchecked', !e.target.checked); renderNav(); refreshSectionBoxes(); autosave(); } });
-  const lab = el('div', { class: 'flabel' }, el('span', { text: f.label }), f.fe ? el('span', { class: 'tag', text: f.fe === 'marinara' ? 'Marinara' : 'ST' }) : null);
+  const g = () => (S.fieldGuide[f.id] || '').trim();
+  const guideIn = el('input', { type: 'text', class: 'guideIn', value: S.fieldGuide[f.id] || '', placeholder: 'Guide the AI for this field, e.g. "make it tragic", "mention her older sister"',
+    oninput: e => { S.fieldGuide[f.id] = e.target.value; guideBtn.classList.toggle('on', !!g()); if (g() && !S.checked[f.id]) { S.checked[f.id] = true; cb.checked = true; wrap.classList.remove('unchecked'); refreshSectionBoxes(); } changed(); } });
+  guideIn.hidden = !g() && !openGuides.has(f.id);
+  const guideBtn = el('button', { type: 'button', class: 'guideBtn' + (g() ? ' on' : ''), text: '✎ guide', title: 'Tell the AI how to write this field when it is generated',
+    onclick: () => { const show = guideIn.hidden; guideIn.hidden = !show; show ? openGuides.add(f.id) : openGuides.delete(f.id); if (show) guideIn.focus(); } });
+  const lab = el('div', { class: 'flabel' }, el('span', { text: f.label }), f.fe ? el('span', { class: 'tag', text: f.fe === 'marinara' ? 'Marinara' : 'ST' }) : null, el('span', { class: 'spacer' }), guideBtn);
   const input = fieldInput(f, S.values[f.id], v => { S.values[f.id] = v; changed(); });
-  wrap.append(cb, el('div', { class: 'fbody' }, lab, input));
+  wrap.append(cb, el('div', { class: 'fbody' }, lab, input, guideIn));
   return wrap;
 }
 
@@ -515,7 +525,8 @@ function buildMessages(batch, allTargetKeys, guided, extract) {
   if (CFG.text.sys.trim()) sys.push(CFG.text.sys.trim());
   const ctx = contextBlock(new Set(allTargetKeys));
   const drafts = batch.filter(t => getVal(t.key).trim()).map(t => `- ${t.key}: ${getVal(t.key).trim()}`);
-  const list = batch.map(t => `- "${t.key}" — ${t.label}${t.hint && t.hint !== t.label.toLowerCase() ? ` (${t.hint})` : ''}; length: ${LEN[t.type] || LEN.area}`);
+  const fg = k => ((S.fieldGuide || {})[k] || '').trim();
+  const list = batch.map(t => `- "${t.key}" — ${t.label}${t.hint && t.hint !== t.label.toLowerCase() ? ` (${t.hint})` : ''}; length: ${LEN[t.type] || LEN.area}${fg(t.key) ? `; USER'S GUIDANCE FOR THIS FIELD (follow it): ${fg(t.key)}` : ''}`);
   let user = '';
   if (S.sourceText && extract != null) {
     user += `SOURCE TEXT (an existing persona/character description):\n"""\n${S.sourceText}\n"""\n\n`;
@@ -526,6 +537,8 @@ function buildMessages(batch, allTargetKeys, guided, extract) {
   if (lore) user += `SETTING LORE (background only: the world and the character card(s) this persona will be played with. Make the persona fit this setting: plausible names, species, places, factions, occupations, history and a believable connection to {{char}}. Do not copy {{char}}'s own traits, backstory or role onto the persona, and do not contradict the lore):\n"""\n${lore}\n"""\n\n`;
   if (ctx) user += `ESTABLISHED FACTS (keep consistent, do not contradict):\n${ctx}\n\n`;
   if (drafts.length) user += `ROUGH NOTES for some fields you are writing (expand and refine them, keep their intent):\n${drafts.join('\n')}\n\n`;
+  const main = ((g && g.main != null ? g.main : S.guidance.main) || '').trim();
+  if (main) user += `WRITING GUIDANCE (applies to everything you write):\n${main}\n\n`;
   if (g && g.text && g.text.trim()) user += `THE USER'S DIRECTION for this persona:\n${g.text.trim()}\n\n`;
   if (g && g.tone) user += `Tone: ${g.tone}.\n`;
   user += DETAIL[(g && g.detail) || 'standard'] + '\n';
@@ -599,6 +612,7 @@ function openGuided(scope) {
   const n = targetDefs(scope).length;
   $('#guidedScope').textContent = `${n} checked field${n === 1 ? '' : 's'} ${scope === 'all' ? 'across all sections' : 'in ' + SEC_TITLE(scope)} will be generated. Unchecked fields with text are kept as fixed facts.`;
   $('#guidedText').value = S.guidance.text || '';
+  $('#guidedMain').value = S.guidance.main || '';
   $('#guidedDetail').value = S.guidance.detail; $('#guidedTone').value = S.guidance.tone; $('#guidedSpice').value = S.guidance.spice;
   $('#guidedRemember').checked = S.guidance.remember;
   $('#guidedLore').checked = S.lore.use;
@@ -610,10 +624,11 @@ function openGuided(scope) {
 $('#dlgGuided').addEventListener('close', () => {
   if ($('#dlgGuided').returnValue !== 'go') return;
   S.lore.use = $('#guidedLore').checked;
-  S.guidance = { text: $('#guidedText').value, detail: $('#guidedDetail').value, tone: $('#guidedTone').value, spice: $('#guidedSpice').value, remember: $('#guidedRemember').checked };
+  Object.assign(S.guidance, { text: $('#guidedText').value, main: $('#guidedMain').value, detail: $('#guidedDetail').value, tone: $('#guidedTone').value, spice: $('#guidedSpice').value, remember: $('#guidedRemember').checked });
   autosave();
   runGenerate(pendingScope, S.guidance);
 });
+$('#guidedMainReset').addEventListener('click', () => { $('#guidedMain').value = DEFAULT_MAIN_GUIDANCE; });
 $('#guidedText').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $('#dlgGuided').close('go'); } });
 
 function sortImported(fillGaps) {
@@ -1032,8 +1047,9 @@ async function openLibrary() {
 $('#btnSaveLib').onclick = async () => { S.updatedAt = Date.now(); await DB.libPut(JSON.parse(JSON.stringify(S))); toast('Saved to library.', 'ok'); openLibrary(); };
 
 function newPersona(render = true) {
-  const fe = S.fe, adult = S.adult, st = S.st, mar = S.mar, lore = S.lore;
+  const fe = S.fe, adult = S.adult, st = S.st, mar = S.mar, lore = S.lore, main = S.guidance.main;
   S = blankState(); S.fe = fe; S.adult = adult; S.lore = lore; // lore carries over to the next persona
+  S.guidance.main = main; // so does the main guidance prompt
   // keep reusable export preferences
   Object.assign(S.st, { format: st.format, useMacro: st.useMacro, includeSpicy: st.includeSpicy, position: st.position, depth: st.depth, role: st.role });
   Object.assign(S.mar, { creator: mar.creator, format: mar.format, spicyTarget: mar.spicyTarget });
@@ -1087,7 +1103,7 @@ $('#btnTestText').onclick = async () => {
 
 $('#helpText').innerHTML = `
 <h4>Generating</h4>
-<p>Tick the box beside every field you want written, then press <b>✦ Generate</b>. Unchecked fields that already have text are sent as fixed facts, so the AI stays consistent with them. Text already in a checked field is treated as rough notes to expand. <b>Shift+click</b> Generate (or a section's ✦ button) to describe what you want first. Large requests are split into several calls by section.</p>
+<p>Tick the box beside every field you want written, then press <b>✦ Generate</b>. Unchecked fields that already have text are sent as fixed facts, so the AI stays consistent with them. Text already in a checked field is treated as rough notes to expand. <b>Shift+click</b> Generate (or a section's ✦ button) to describe what you want first and edit the <b>main guidance prompt</b>, which is sent with every generation. Click <b>✎ guide</b> on any field to tell the AI how to write that one field. Large requests are split into several calls by section.</p>
 <h4>SillyTavern</h4>
 <p>ST personas have a name, a title, one description, a position (prompt, Author's Note, or in-chat at a depth and role), an optional linked lorebook, and an avatar image. Every section is compiled into that one description using the format in the ST settings card.</p>
 <p><b>Persona backup + avatar</b>: in Persona Management, click <i>Restore</i> and pick the .json. ST creates the persona with a default picture, so then click <i>Change Persona Image</i> and pick the downloaded .png.<br>
@@ -1287,6 +1303,11 @@ const WIZ_STEPS = [
       ], W.scope, v => { W.scope = v; renderWizard(); })];
       if (W.scope !== 'none') {
         out.push(el('label', { class: 'lbl' }, 'Detail level', bindSelect(S.guidance, 'detail', [['brief', 'Brief'], ['standard', 'Standard'], ['rich', 'Rich and detailed']])));
+        const main = el('textarea', { rows: 4 }); main.value = S.guidance.main || '';
+        main.oninput = () => { S.guidance.main = main.value; autosave(); };
+        out.push(el('div', { class: 'lbl' }, el('div', { class: 'row' }, el('span', { text: 'Main guidance prompt (sent with everything the AI writes)' }), el('div', { class: 'spacer' }),
+          el('button', { type: 'button', class: 'linkBtn', text: 'Reset to default', onclick: () => { S.guidance.main = DEFAULT_MAIN_GUIDANCE; autosave(); renderWizard(); } })), main));
+        out.push(wizFieldGuides());
         const n = wizTargets().length;
         const lore = S.lore.use && S.lore.items.some(i => i.enabled);
         out.push(wizNote(`${n} empty field${n === 1 ? '' : 's'} will be written${lore ? ', using your lore as background' : ''}.`));
@@ -1319,6 +1340,23 @@ const WIZ_STEPS = [
   },
 ];
 
+function wizFieldGuides() {
+  const keys = wizTargets().filter(k => !k.startsWith('custom_'));
+  const guided = keys.filter(k => (S.fieldGuide[k] || '').trim()).length;
+  const d = el('details', { class: 'wizGuides', open: !!W.guidesOpen, ontoggle: () => { W.guidesOpen = d.open; } },
+    el('summary', { text: `Guide individual fields (optional)${guided ? ` · ${guided} guided` : ''}` }),
+    el('p', { class: 'muted', text: 'Add a note to any field the AI is about to write, like "make it tragic" or "she hates the sea". Leave the rest blank.' }));
+  let sec = null;
+  for (const k of keys) {
+    const f = FI[k];
+    if (f.section !== sec) { sec = f.section; const s = SECTIONS.find(x => x.id === sec); d.append(el('h4', { class: s.adult ? 'spicyText' : '', text: s.icon + ' ' + s.title })); }
+    const i = el('input', { type: 'text', value: S.fieldGuide[k] || '', placeholder: 'No guidance: the AI decides', oninput: e => { S.fieldGuide[k] = e.target.value; autosave(); } });
+    i.dataset.wiz = 'guide_' + k;
+    d.append(el('label', { class: 'wizGuideRow' }, el('span', { text: f.label }), i));
+  }
+  if (!keys.length) d.append(el('p', { class: 'muted', text: 'Nothing left to write in this choice.' }));
+  return d;
+}
 function wizTargets() {
   if (W.scope === 'none') return [];
   const out = [];
@@ -1456,5 +1494,5 @@ document.addEventListener('keydown', e => {
 })();
 
 // Exposed for tests
-window.__pf = { get state() { return S; }, set state(v) { S = mergeState(v); renderAll(); }, stDescription, marinaraData, loreBlock, addLoreFiles, stBackup, charaCard, personaPng, importFile, extractJson, buildMessages, targetDefs, planBatches, runGenerate, doExport, CFG, openWizard, closeWizard, wiz: W, wizTargets };
+window.__pf = { get state() { return S; }, set state(v) { S = mergeState(v); renderAll(); }, stDescription, marinaraData, loreBlock, addLoreFiles, stBackup, charaCard, personaPng, importFile, extractJson, buildMessages, targetDefs, planBatches, runGenerate, doExport, CFG, DEFAULT_MAIN_GUIDANCE, openWizard, closeWizard, wiz: W, wizTargets };
 })();

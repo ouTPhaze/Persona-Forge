@@ -235,3 +235,16 @@ body.wizOpen { overflow: hidden; }
   .wizGrid, .wizFinish { grid-template-columns: 1fr; }
   .wizFinish .wizAvatar { max-width: 180px; }
 }
+
+/* ───── Field guidance ───── */
+.guideBtn { background: none; border: 0; padding: 0 2px; font-size: 11px; color: var(--muted); cursor: pointer; opacity: .55; }
+.field:hover .guideBtn, .guideBtn:focus { opacity: 1; }
+.guideBtn.on { color: var(--accent); opacity: 1; }
+.guideIn { font-size: 12.5px; padding: 5px 8px; border-style: dashed; border-color: var(--accent2); background: #201b2c; }
+.wizGuides { margin: 10px 0; background: var(--bg3); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+.wizGuides summary { cursor: pointer; font-weight: 600; }
+.wizGuides h4 { margin: 12px 0 4px; font-size: 13px; color: var(--accent); }
+.wizGuides h4.spicyText { color: var(--spice); }
+.wizGuideRow { display: grid; grid-template-columns: 170px minmax(0,1fr); gap: 8px; align-items: center; margin: 4px 0; font-size: 12.5px; color: var(--muted); }
+.wizGuideRow input { padding: 5px 8px; font-size: 13px; }
+@media (max-width: 640px) { .wizGuideRow { grid-template-columns: 1fr; gap: 2px; } }
